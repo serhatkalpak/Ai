@@ -1,49 +1,4 @@
 
-name: Build IPA
-
-"on":
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-  workflow_dispatch:
-
-# Aynı branch'teki eski çalışmaları iptal et
-concurrency:
-  group: ipa-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
-jobs:
-  build-ipa:
-    runs-on: macos-latest
-    timeout-minutes: 45
-
-    steps:
-      # 1. Kaynak kodları al
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      # 2. Xcode ortamını hazırla
-      - name: Setup Xcode
-        id: xcode
-        run: |
-          if [ -d "/Applications/Xcode_15.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_15.4.app
-          fi
-
-          xcode-select -p
-          xcodebuild -version
-
-          echo "version=$(xcodebuild -version | awk 'NR==1 {print $2}')" >> "$GITHUB_OUTPUT"
-
-      # 3. ZIP dosyasını aç ve projeyi bul
       - name: Prepare Project
         id: project
         shell: bash
@@ -61,14 +16,29 @@ jobs:
 
           if [ -n "$ZIP_FILE" ]; then
             echo "ZIP açılıyor: $ZIP_FILE"
-            unzip -oq "$ZIP_FILE" -d .
+            unzip -oq "$ZIP_FILE" -d extracted
           fi
 
-          PROJECT_YML=$(find . -name project.yml \
+          echo "========== DOSYA YAPISI =========="
+          find . -maxdepth 5 -type f \
+            -not -path "./.git/*" | head -n 200
+
+          echo "========== PROJE DOSYALARI =========="
+
+          PROJECT_YML=$(find . -type f \
+            -iname "project.yml" \
             -not -path "./.git/*" -print -quit)
 
           if [ -z "$PROJECT_YML" ]; then
-            echo "HATA: project.yml bulunamadı!"
+            echo "project.yml bulunamadı."
+            echo "Xcode proje dosyaları aranıyor..."
+
+            find . -type f \( \
+              -name "*.xcodeproj" -o \
+              -name "Package.swift" -o \
+              -name "*.xcworkspace" \
+            \) -not -path "./.git/*"
+
             exit 1
           fi
 
@@ -76,75 +46,3 @@ jobs:
 
           echo "Proje dizini: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-      # 4. XcodeGen kontrolü
-      - name: Setup XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-          fi
-
-          xcodegen --version
-
-      # 5. Xcode projesini oluştur
-      - name: Generate Xcode Project
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          xcodegen generate --spec project.yml
-
-      # 6. Swift derleme önbelleği
-      - name: Cache Build
-        uses: actions/cache@v4
-        with:
-          path: .cache/DerivedData
-          key: macos-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/project.yml', '**/Package.resolved') }}
-          restore-keys: |
-            macos-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.version }}-
-
-      # 7. Uygulamayı derle
-      - name: Build iOS App
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          set -euo pipefail
-
-          xcodebuild build \
-            -project SwiftGame.xcodeproj \
-            -scheme SwiftGameApp \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath "$GITHUB_WORKSPACE/.cache/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO
-
-      # 8. IPA paketini oluştur
-      - name: Create IPA
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          set -euo pipefail
-
-          APP_PATH="$GITHUB_WORKSPACE/.cache/DerivedData/Build/Products/Release-iphoneos/SwiftGameApp.app"
-
-          if [ ! -d "$APP_PATH" ]; then
-            echo "HATA: Derlenmiş uygulama bulunamadı!"
-            exit 1
-          fi
-
-          rm -rf Payload "$GITHUB_WORKSPACE/SwiftGame.ipa"
-          mkdir -p Payload
-
-          cp -R "$APP_PATH" Payload/
-
-          zip -qry "$GITHUB_WORKSPACE/SwiftGame.ipa" Payload
-
-          echo "IPA başarıyla oluşturuldu:"
-          ls -lh "$GITHUB_WORKSPACE/SwiftGame.ipa"
-
-      # 9. IPA dosyasını yükle
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: SwiftGame-ipa
-          path: SwiftGame.ipa
-          if-no-files-found: error
-          retention-days: 30
