@@ -1,4 +1,4 @@
-  - name: Prepare Project
+      - name: Prepare Project
         id: project
         shell: bash
         run: |
@@ -20,28 +20,21 @@
 
           echo "========== DOSYA YAPISI =========="
           find . -maxdepth 5 -type f \
-            -not -path "./.git/*" | head -n 200
+            -not -path "./.git/*" \
+            -not -path "*/__MACOSX/*" | head -n 200
 
-          echo "========== PROJE DOSYALARI =========="
+          echo "========== PROJE DOSYASI =========="
+          PACKAGE_SWIFT=$(find . -type f \
+            -name "Package.swift" \
+            -not -path "./.git/*" \
+            -not -path "*/__MACOSX/*" -print -quit)
 
-          PROJECT_YML=$(find . -type f \
-            -iname "project.yml" \
-            -not -path "./.git/*" -print -quit)
-
-          if [ -z "$PROJECT_YML" ]; then
-            echo "project.yml bulunamadı."
-            echo "Xcode proje dosyaları aranıyor..."
-
-            find . -type f \( \
-              -name "*.xcodeproj" -o \
-              -name "Package.swift" -o \
-              -name "*.xcworkspace" \
-            \) -not -path "./.git/*"
-
+          if [ -z "$PACKAGE_SWIFT" ]; then
+            echo "Package.swift bulunamadı."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_YML")
+          PROJECT_DIR=$(dirname "$PACKAGE_SWIFT")
 
           echo "Proje dizini: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
