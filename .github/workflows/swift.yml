@@ -26,7 +26,7 @@ jobs:
             unzip -oq "$ZIP_FILE" -d extracted
           fi
 
-          PROJECT_FILE=$(find . \( \ -name "*.xcworkspace" -o \ -name "*.xcodeproj" -o \ -iname "project.yml" -o \ -name "Package.swift" \ \) -not -path "./.git/*" -not -path "*/__MACOSX/*" -not -path "*.xcodeproj/*" -print -quit)
+          PROJECT_FILE=$(find . \( -name "*.xcworkspace" -o -name "*.xcodeproj" -o -iname "project.yml" -o -name "Package.swift" \) -not -path "./.git/*" -not -path "*/__MACOSX/*" -not -path "*.xcodeproj/*" -print -quit)
 
           if [ -z "$PROJECT_FILE" ]; then
             echo "Proje dosyası bulunamadı."
@@ -70,3 +70,56 @@ jobs:
               platform: iOS
               sources:
                 - path: Sources/App
+              dependencies:
+                - target: SwiftGame
+              settings:
+                base:
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+          EOF
+          fi
+
+          xcodegen generate
+
+      - name: Build & Package IPA
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" -print -quit)
+          XCODEPROJ=$(find . -maxdepth 1 -name "*.xcodeproj" -print -quit)
+
+          if [ -n "$WORKSPACE" ]; then
+            TARGET_FLAG=(-workspace "$WORKSPACE")
+          else
+            TARGET_FLAG=(-project "$XCODEPROJ")
+          fi
+
+          SCHEME=$(xcodebuild -list -json "${TARGET_FLAG[@]}" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          schemes = (data.get("workspace") or data.get("project") or {}).get("schemes", [])
+          preferred = [s for s in schemes if s.endswith("App")]
+          print(preferred[0] if preferred else schemes[0])
+          ')
+
+          echo "Seçilen Scheme: $SCHEME"
+
+          ARCHIVE_PATH="$RUNNER_TEMP/App.xcarchive"
+
+          xcodebuild archive "${TARGET_FLAG[@]}" -scheme "$SCHEME" -configuration Release -destination "generic/platform=iOS" -archivePath "$ARCHIVE_PATH" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -quiet
+
+          mkdir -p Payload output
+          cp -r "$ARCHIVE_PATH/Products/Applications/"*.app Payload/
+          zip -qry "output/${SCHEME}.ipa" Payload
+          rm -rf Payload
+
+          ls -lh output/
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-ipa
+          path: ${{ steps.project.outputs.dir }}/output/*.ipa
+
