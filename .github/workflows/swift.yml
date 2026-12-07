@@ -1,18 +1,15 @@
-name: Swift Build & Test
+name: Build iOS IPA
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: macos-14
+  build-ipa:
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,31 +19,54 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in SwiftGame.zip project.zip app.zip; do
-            if [ -f "$file" ]; then
-              unzip -oq "$file" -d extracted
-              break
-            fi
-          done
 
-          PACKAGE_SWIFT=$(find . -type f -name "Package.swift" -not -path "./.git/*" -not -path "*/__MACOSX/*" -print -quit)
-          if [ -z "$PACKAGE_SWIFT" ]; then
-            echo "Package.swift bulunamadı."
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "ZIP açılıyor: $ZIP_FILE"
+            unzip -oq "$ZIP_FILE" -d extracted
+          fi
+
+          PROJECT_FILE=$(find . \( \ -name "*.xcworkspace" -o \ -name "*.xcodeproj" -o \ -iname "project.yml" -o \ -name "Package.swift" \ \) -not -path "./.git/*" -not -path "*/__MACOSX/*" -not -path "*.xcodeproj/*" -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "Proje dosyası bulunamadı."
             exit 1
           fi
 
-          echo "dir=$(dirname "$PACKAGE_SWIFT")" >> "$GITHUB_OUTPUT"
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "Proje dizini: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Swift Build
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.project.outputs.dir }}/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.swift', '**/SwiftGame.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Build & Test
+      - name: Generate Xcode Project (if needed)
         working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
         run: |
-          swift build
-          swift test --parallel
+          set -euo pipefail
+
+          if ls *.xcworkspace *.xcodeproj >/dev/null 2>&1; then
+            echo "Mevcut Xcode projesi kullanılacak."
+            exit 0
+          fi
+
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+
+          if [ ! -f "project.yml" ] && [ -f "Package.swift" ]; then
+            cat << 'EOF' > project.yml
+          name: SwiftGame
+          options:
+            bundleIdPrefix: com.swiftgame
+            deploymentTarget:
+              iOS: "17.0"
+          targets:
+            SwiftGame:
+              type: framework
+              platform: iOS
+              sources:
+                - path: Sources/Game
+            SwiftGameApp:
+              type: application
+              platform: iOS
+              sources:
+                - path: Sources/App
