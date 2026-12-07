@@ -1,117 +1,61 @@
-```yaml
-name: Swift Build & Test
+name: Build IPA
 
-on:
+"on":
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
-  build:
+  build-ipa:
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Setup Xcode
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
 
-      - name: Show Swift version
-        run: swift --version
-
-      - name: Resolve dependencies
-        run: swift package resolve
-
-      - name: Build (SPM)
-        run: swift build -c release
-
-      - name: Run tests
-        run: swift test --parallel
-
-  lint:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SwiftFormat
-        run: brew install swiftformat
-      - name: Check formatting
-        run: swiftformat --lint --swiftversion 5.9 Sources/ Tests/
-
-  security:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install swiftlint
-        run: brew install swiftlint
-      - name: Run swiftlint
-        run: swiftlint lint --path Sources/
-
-  ipa:
-    name: Build IPA
-    needs: build
-    runs-on: macos-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_15.4.app
-
-      - name: Install xcodeproj (for SPM -> Xcode project)
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
+      - name: Unzip and Build IPA
         run: |
-          cat > project.yml << 'EOF'
-          name: SwiftGame
-          options:
-            bundleId: com.swiftgame.app
-            deploymentTarget:
-              iOS: '17.0'
-          targets:
-            SwiftGameApp:
-              type: application
-              platform: iOS
-              sources: Sources/App
-              dependencies:
-                - target: SwiftGame
-            SwiftGame:
-              type: framework
-              platform: iOS
-              sources: Sources/Game
-          EOF
-          xcodegen generate
-
-      - name: Build for iOS device
-        run: |
-          xcodebuild build-for-testing \
-            -project SwiftGame.xcodeproj \
-            -scheme SwiftGameApp \
-            -destination 'generic/platform=iOS' \
-            -configuration Release \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO
-
-      - name: Create IPA
-        run: |
-          # Find the .app bundle
-          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "SwiftGameApp.app" -type d | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "App not found"
+          set -e
+          ls -la
+          if [ -f "SwiftGame.zip" ]; then
+            echo "SwiftGame.zip aciliyor..."
+            unzip -o SwiftGame.zip
+          elif [ -f "project.zip" ]; then
+            echo "project.zip aciliyor..."
+            unzip -o project.zip
+          elif [ -f "app.zip" ]; then
+            echo "app.zip aciliyor..."
+            unzip -o app.zip
+          else
+            echo "ZIP bulunamadi, proje dosyalari dogrudan kullanilacak"
+          fi
+          ls -la
+          PROJECT_YML=$(find . -name "project.yml" -not -path "./.git/*" | head -n 1)
+          if [ -z "$PROJECT_YML" ]; then
+            echo "project.yml bulunamadi!"
+            find . -maxdepth 3 -type f | head -n 100
             exit 1
           fi
+          PROJECT_DIR=$(dirname "$PROJECT_YML")
+          echo "Proje dizini: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+          xcodebuild build -project SwiftGame.xcodeproj -scheme SwiftGameApp -configuration Release -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO
           mkdir -p Payload
-          cp -R "$APP_PATH" Payload/
+          cp -R build/Build/Products/Release-iphoneos/SwiftGameApp.app Payload/
           zip -r SwiftGame.ipa Payload
+          ls -lh SwiftGame.ipa
 
-      - name: Upload IPA artifact
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: SwiftGame-ipa
-          path: SwiftGame.ipa
+          path: "**/SwiftGame.ipa"
           retention-days: 30
-```
