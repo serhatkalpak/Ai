@@ -1,13 +1,18 @@
 name: Swift Build & Test
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,46 +22,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          ZIP_FILE=""
-
           for file in SwiftGame.zip project.zip app.zip; do
             if [ -f "$file" ]; then
-              ZIP_FILE="$file"
+              unzip -oq "$file" -d extracted
               break
             fi
           done
 
-          if [ -n "$ZIP_FILE" ]; then
-            echo "ZIP açılıyor: $ZIP_FILE"
-            unzip -oq "$ZIP_FILE" -d extracted
-          fi
-
-          echo "========== DOSYA YAPISI =========="
-          find . -maxdepth 5 -type f \
-            -not -path "./.git/*" \
-            -not -path "*/__MACOSX/*" | head -n 200
-
-          echo "========== PROJE DOSYASI =========="
-          PACKAGE_SWIFT=$(find . -type f \
-            -name "Package.swift" \
-            -not -path "./.git/*" \
-            -not -path "*/__MACOSX/*" -print -quit)
-
+          PACKAGE_SWIFT=$(find . -type f -name "Package.swift" -not -path "./.git/*" -not -path "*/__MACOSX/*" -print -quit)
           if [ -z "$PACKAGE_SWIFT" ]; then
             echo "Package.swift bulunamadı."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PACKAGE_SWIFT")
+          echo "dir=$(dirname "$PACKAGE_SWIFT")" >> "$GITHUB_OUTPUT"
 
-          echo "Proje dizini: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+      - name: Cache Swift Build
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.project.outputs.dir }}/.build
+          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.swift', '**/SwiftGame.zip') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
 
-      - name: Build
+      - name: Build & Test
         working-directory: ${{ steps.project.outputs.dir }}
-        run: swift build -c release
-
-      - name: Run tests
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: swift test --parallel
+        run: |
+          swift build
+          swift test --parallel
